@@ -1,19 +1,27 @@
 <script>
+  let conversations = [
+    { id: 1, title: 'Javascript', message:[] },
+    { id: 2, title: 'OSS 117', message:[] }
+  ];
+
+  let activeConversationId = 1;
+
+  function selectConversation(id){
+    activeConversationId = id;
+  }
 </script>
 
 <main>
   <aside class="conversation">
     <h2>Conversations</h2>
+    <!--<p>{activeConversationId}</p>-->
     <ul class="conversation-list">
+      {#each conversations as conversation}
       <li class="conversation-item">
-        <button class="conversation-item-open" type="button"><span class="conversation-item-name">Javascript</span></button>
+        <button class="conversation-item-open" type="button" onclick={() => selectConversation(conversation.id)}><span class="conversation-item-name">{conversation.title}</span></button>
         <button class="remove-button" type="button" aria-label="Supprime la conversation">X</button>
       </li>
-      <li class="conversation-item">
-        <button class="conversation-item-open" type="button"><span class="conversation-item-name">OSS 117 </span></button>
-        <button class="remove-button" type="button" aria-label="Supprime la conversation">X</button>
-
-      </li>
+{/each}
     </ul>
     <form class="new-conversation">
       <input
