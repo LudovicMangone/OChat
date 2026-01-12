@@ -1,0 +1,18 @@
+:root {
+  --color-balance-dark: #343A40;
+  --color-text:#F0EBE6;
+  --color-button: #1779E4;
+  --color-balance-light:#F5F5F5;
+  --color-balance-lighter: #FFFFFF;
+  --color-balance-medium: #494E53;
+  --color-ia-message:#E9ECEF;
+  --text-size: 16px;
+}
+body {
+  font-family: Arial, sans-serif;
+  background-color: var(--color-balance-light);
+  color: var(--color-text);
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-size);
+}

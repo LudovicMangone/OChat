@@ -43,20 +43,15 @@
 </main>
 
 <style>
-:root {
-  --color-balance-dark: #343A40;
-  --color-text:#F0EBE6;
-  --color-button: #1779E4;
-  --color-balance-light: #FFFFFF;
-  --color-balance-medium: #494E53;
-  --text-size: 16px
-}
+  
+
   main {
     width: 100%;
     color: var(--color-text);
+    font-size: var(--text-size);
   }
   aside {
-    height: 50%;
+    height: 50vh;
     width: 100%;
     background-color: var(--color-balance-dark);
     display: flex;
@@ -89,7 +84,6 @@
     background-color: var(--color-balance-medium);
     border: none;
     color: var(--color-text);
-    font-size: var(--text-size);
     text-align: left;
     width: 100%;
     box-sizing: border-box;
@@ -102,28 +96,102 @@
     background-color: var(--color-button);
     border: none;
     color: var(--color-text);
-    font-size: var(--text-size);
     cursor: pointer;
     z-index: 1;
-    top: 25%;
+    top: 20%;
     right: 0.5rem;
-  }
+    padding: 0.5rem;
+}
   .new-conversation {
     display: flex;
     flex-direction: column;
     border-radius: 4px;
     width: 100%;
-    padding: 0.5rem;
+    padding: 1rem;
     gap: 0.5rem;
     box-sizing: border-box;
+    height: 100%;
   }
   .new-conversation-area {
     padding: 0.5rem;
-    font-size: var(--text-size);
     border: none;
     border-radius: 4px;
     box-sizing: border-box;
     width: 100%;
+    margin-top: auto;
+  }
+  .submit-button {
+    background-color: var(--color-button);
+    border : none;
+    color: var(--color-text);
+    padding: 0.8rem;
+  }
+  .chat {
+    height: 50vh;
+    width: 100%;
+    background-color: var(--color-balance-light);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    box-sizing: border-box;
+  }
+  .chat-scrolling-area {
+    padding : 1rem;
+    box-sizing: border-box;
+    background-color: var(--color-balance-light);
+    position:relative;
+    overflow-y: auto;
+    flex-grow: 1;
+  }
+  .message {
+    color:var(--color-balance-dark);
+    border-radius: 10px;
+  }
+  .user-message {
+    background-color: var(--color-balance-lighter);
+    display: flex;
+    flex-direction: row-reverse;
+  }
+  .ia-message {
+    background-color: var(--color-ia-message);
+    display: flex;
+    flex-direction: row;
+  }
+  .input-user-area {
+    display: flex;
+    padding: 1rem;
+    box-sizing: border-box;
+    gap: 0.5rem;
+    background-color: var(--color-balance-medium);
+    border-radius: 1px;
+  }
+  .user-input {
+    padding: 0.5rem;
+    border: none;
+    border-radius: 4px;
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .send-button {
+    background-color: var(--color-button);
+    border : none;
+    color: var(--color-text);
+    padding: 0.8rem;
+  }
+
+  @media (min-width: 900px) {
+    main {
+      display: flex;
+      height: 100vh;
+    }
+    aside {
+      width: 25%;
+      height: 100vh;
+    }
+    .chat {
+      width: 75%;
+      height: 100vh;
+    }
   }
 
 
