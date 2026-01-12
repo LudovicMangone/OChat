@@ -12,6 +12,7 @@
       <li class="conversation-item">
         <button class="conversation-item-open" type="button"><span class="conversation-item-name">OSS 117 </span></button>
         <button class="remove-button" type="button" aria-label="Supprime la conversation">X</button>
+
       </li>
     </ul>
     <form class="new-conversation">
@@ -50,6 +51,7 @@
     color: var(--color-text);
     font-size: var(--text-size);
   }
+  *, *::before, *::after { box-sizing: border-box; }
   aside {
     height: 50vh;
     width: 100%;
@@ -57,7 +59,8 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    box-sizing: border-box;
+    overflow-y: auto;
+    flex-grow: 1;
   }
   h2 {
     margin: 1rem;
@@ -66,9 +69,15 @@
   ul {
     list-style: none;
     padding: 0.5rem 1rem;
-    box-sizing: border-box;
     width: 100%;
-    margin: 0;
+    margin: 0;    
+    position:relative;
+    overflow-y: auto;
+    flex-grow: 1;
+  }
+  
+  .conversation-list::-webkit-scrollbar {
+  display: none;
   }
   .conversation-item {
     position: relative;
@@ -86,8 +95,12 @@
     color: var(--color-text);
     text-align: left;
     width: 100%;
-    box-sizing: border-box;
     cursor: pointer;
+  }
+  .conversation-item-open:hover {
+    background-color: var(--color-balance-light);
+    color: var(--color-balance-dark);
+    transition: ease-in-out 0.3s;
   }
   .remove-button {
     position: absolute;
@@ -109,14 +122,11 @@
     width: 100%;
     padding: 1rem;
     gap: 0.5rem;
-    box-sizing: border-box;
-    height: 100%;
   }
   .new-conversation-area {
     padding: 0.5rem;
     border: none;
     border-radius: 4px;
-    box-sizing: border-box;
     width: 100%;
     margin-top: auto;
   }
@@ -125,6 +135,7 @@
     border : none;
     color: var(--color-text);
     padding: 0.8rem;
+    cursor: pointer;
   }
   .chat {
     height: 50vh;
@@ -133,11 +144,12 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    box-sizing: border-box;
+  }
+  .chat-scrolling-area::-webkit-scrollbar {
+    display: none;
   }
   .chat-scrolling-area {
     padding : 1rem;
-    box-sizing: border-box;
     background-color: var(--color-balance-light);
     position:relative;
     overflow-y: auto;
@@ -146,11 +158,13 @@
   .message {
     color:var(--color-balance-dark);
     border-radius: 10px;
+    padding: 1rem;
+    margin-bottom: 1rem;
   }
   .user-message {
     background-color: var(--color-balance-lighter);
     display: flex;
-    flex-direction: row-reverse;
+    justify-content: end;
   }
   .ia-message {
     background-color: var(--color-ia-message);
@@ -160,7 +174,6 @@
   .input-user-area {
     display: flex;
     padding: 1rem;
-    box-sizing: border-box;
     gap: 0.5rem;
     background-color: var(--color-balance-medium);
     border-radius: 1px;
@@ -169,7 +182,6 @@
     padding: 0.5rem;
     border: none;
     border-radius: 4px;
-    box-sizing: border-box;
     width: 100%;
   }
   .send-button {
@@ -177,7 +189,9 @@
     border : none;
     color: var(--color-text);
     padding: 0.8rem;
+    cursor: pointer;
   }
+  button, input { font: inherit; }
 
   @media (min-width: 900px) {
     main {
@@ -185,14 +199,15 @@
       height: 100vh;
     }
     aside {
-      width: 25%;
+      width: 320px;
       height: 100vh;
     }
     .chat {
-      width: 75%;
+      width: 100%;
       height: 100vh;
     }
+    .chat {
+      min-width: 0;
+    }
   }
-
-
 </style>
