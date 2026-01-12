@@ -35,6 +35,9 @@
       <div class="message ia-message">
         <p>Bien sûr ! Que souhaitez-vous savoir sur Svelte ?</p>
       </div>
+      <div class="message ia-message">
+        <p>Bien sûr ! Que souhaitez-vous savoir sur Svelte ?</p>
+      </div>
     </div>
     <form class="input-user-area">
       <input type="text" placeholder="Envoyer un message" class="user-input" />
