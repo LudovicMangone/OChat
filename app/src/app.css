@@ -1,3 +1,5 @@
+@import "github-markdown-css/github-markdown.css";
+
 :root {
   --color-balance-dark: #343A40;
   --color-text:#F0EBE6;

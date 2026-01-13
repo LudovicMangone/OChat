@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "github-markdown-css": "^5.8.1",
+    "svelte-exmarkdown": "^5.0.2"
+  }
+}
