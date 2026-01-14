@@ -2,6 +2,7 @@
   import { pb } from "./lib/pb.js"
   import { onMount } from "svelte";
   import Markdown from "svelte-exmarkdown";
+  import { tick } from "svelte"; 
   
   // liste des variables
   const apiUrl = "https://api.mistral.ai/v1/chat/completions";
@@ -10,6 +11,8 @@
   let userText = $state("");
   let messages = $state([]);
   let error = $state("");
+  let isLoading = $state(false); // variable boolean s'il on est dans une requete a mistral ou non
+  let bottomRef; // création d'une ancre pour le scroll
   
   
   
@@ -18,14 +21,18 @@
   error = ""  // vide la avriable error pour évité les vieux message d'erreur qu'il pourrait avoir 
   const records = await pb.collection("messages").getFullList({sort:"created"}) // on stock dasn record chaque item de la bdd .getfulllist trié par date de création qui se trouve dans pb (import plus de pocketbase).collection(notre collection pocketbase puis notre bdd "messages")
   messages =records.map((r) => { //on créer un tableau dans message avec la fonction map() fonctionne comme une boucle 
+  scrollToBottom();  
     return {
       role: r.role,   // on retourne donc le role 
       content: r.content  // et le content
     }
   })
   }
-  
-  
+async function scrollToBottom() { // function permettant de scroller vers le bas de la conversation 
+  await tick(); // attend que Svelte ait fini de mettre à jour le DOM après un changement de state
+  bottomRef?.scrollIntoView({ behavior: "smooth" }); // scroll jusqu'au repére bottomref s'il existe en scrollant de manière smooth 
+}
+
   // fonction async pour gérer l'appel a mistral
   async function callMistral(e) {
     e.preventDefault(); // empeche le rafraichissement de la page
@@ -38,6 +45,8 @@
       error = "Il faut un token et un message";
       return;
     }
+    isLoading = true; // bascule isLoading en true car les conditions sont remplis pour passer a la suite 
+    scrollToBottom(); // permet d'afficher l'IA écrit le temps que la réponse nous parvienne
     const payload = {
       // si ok on stock dans payload un objet qui contien le model IA et un tableau de messages que l'on enverra a mistral
       model: "mistral-large-latest",
@@ -48,6 +57,7 @@
       role: "user",
       content: prompt,
     })
+    scrollToBottom(); //scroll lorsqu'on push le message du user
     payload.messages = messages; // on connecet le tableau messages de payload ligne 26 avec notre tableau ligne 10 pour que mistral dispose de l'historique
     try {
       // le try nous sert pour gérer les erreur type réseau ne focntione pas sans bloqué l'app
@@ -77,6 +87,7 @@
         role: "assistant", //on précise bien le role assistant pour bien différencier user et assistant
         content: data.choices[0].message.content, // on ajout la réponse de l'ia dans le content de notre tableau
       });
+      scrollToBottom(); // scroll lorsque l'on push le message de l'ia
       await pb.collection("messages").create({ // créer dans Pocketbase un ligne réponse de l'ia avec.create
         role: "assistant",
         content: data.choices[0].message.content
@@ -85,6 +96,9 @@
     } catch (e) {
       // si le try echoue on arrive ici et on stock dans error une erreur qui ne peut etre que reseau
       error = "Erreur réseau (impossible de contacter Mistral)";
+    }
+    finally {
+      isLoading = false; //pour qu'aorès le try la valeur de isLoading revient systematiquement a false
     }
   }
 
@@ -176,6 +190,11 @@
             </div>
           {/if}
         {/each}
+        {#if isLoading}
+        <div class = "typing-indicator"> L'IA écrit...
+        </div>
+        {/if}
+        <div bind:this={bottomRef}></div>
       </div>
       <form class="input-user-area" onsubmit={callMistral}>
         <input
@@ -183,8 +202,13 @@
           placeholder="Envoyer un message"
           class="user-input"
           bind:value={userText}
+          disabled={isLoading}
         />
-        <button type="submit" class="send-button">Envoyer</button>
+        <button type="submit" class="send-button" disabled={isLoading}>
+          {#if isLoading}Envoi en cours ... 
+          {:else} Envoyer 
+          {/if}
+        </button>
       </form>
     </section>
   {/if}
@@ -316,6 +340,12 @@
     background-color: var(--color-balance-lighter);
     display: flex;
     justify-content: end;
+  }
+  .typing-indicator {
+  font-size: 0.85rem;
+  color: #6c757d;
+  margin-bottom: 1rem;
+  font-style: italic;
   }
   .markdown-body {
     padding: 1rem;
