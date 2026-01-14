@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "github-markdown-css": "^5.8.1",
+    "pocketbase": "^0.26.5",
     "svelte-exmarkdown": "^5.0.2"
   }
 }

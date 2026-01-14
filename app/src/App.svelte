@@ -1,7 +1,8 @@
 <script>
+  import { pb } from "./lib/pb.js"
   import { onMount } from "svelte";
   import Markdown from "svelte-exmarkdown";
-
+  
   // liste des variables
   const apiUrl = "https://api.mistral.ai/v1/chat/completions";
   let apiKeyDraft = $state(""); // nous sert de brouillons pour enregistrer ce que tape le user
@@ -9,7 +10,22 @@
   let userText = $state("");
   let messages = $state([]);
   let error = $state("");
-
+  
+  
+  
+  // fonction pour charger l'historique de pocketbase
+  async function loadMessages(){
+  error = ""  // vide la avriable error pour évité les vieux message d'erreur qu'il pourrait avoir 
+  const records = await pb.collection("messages").getFullList({sort:"created"}) // on stock dasn record chaque item de la bdd .getfulllist trié par date de création qui se trouve dans pb (import plus de pocketbase).collection(notre collection pocketbase puis notre bdd "messages")
+  messages =records.map((r) => { //on créer un tableau dans message avec la fonction map() fonctionne comme une boucle 
+    return {
+      role: r.role,   // on retourne donc le role 
+      content: r.content  // et le content
+    }
+  })
+  }
+  
+  
   // fonction async pour gérer l'appel a mistral
   async function callMistral(e) {
     e.preventDefault(); // empeche le rafraichissement de la page
@@ -31,10 +47,14 @@
       //on ajoute au tableau messages ligne 10 le "prompt" du user
       role: "user",
       content: prompt,
-    });
+    })
     payload.messages = messages; // on connecet le tableau messages de payload ligne 26 avec notre tableau ligne 10 pour que mistral dispose de l'historique
     try {
       // le try nous sert pour gérer les erreur type réseau ne focntione pas sans bloqué l'app
+      await pb.collection("messages").create({ // ajoute a notre bdd pocketbase l'input du user et await parce que l'on attends une réponse de pocketbase
+      role: "user",
+      content: prompt
+      });
       const response = await fetch(apiUrl, {
         // ici on fetch l'apiurl stcoker plus haut avec le bon endpoint
         method: "POST", //  la method post pour envoyer a l'api mistral
@@ -57,6 +77,10 @@
         role: "assistant", //on précise bien le role assistant pour bien différencier user et assistant
         content: data.choices[0].message.content, // on ajout la réponse de l'ia dans le content de notre tableau
       });
+      await pb.collection("messages").create({ // créer dans Pocketbase un ligne réponse de l'ia avec.create
+        role: "assistant",
+        content: data.choices[0].message.content
+    })
       userText = ""; // on renitialise la zone texte du user
     } catch (e) {
       // si le try echoue on arrive ici et on stock dans error une erreur qui ne peut etre que reseau
@@ -64,10 +88,12 @@
     }
   }
 
-  onMount(() => {
+  onMount(() => {  
     // notre function au chargement de la page pour gérer le localstorage
     const saved = localStorage.getItem("mistral_api_key"); // on récupére la la clé api du localstorage
-    if (saved) apiKey = saved; // s'il y en une alors on la sotck dans apikey
+    if (saved){
+      apiKey = saved; // s'il y en une alors on la sotck dans apikey
+      loadMessages()} // on lance la fonction au chargement de la page et si il y a une clé api ; 
   });
   function saveToken() {
     // sauvegarde d'une clé api
