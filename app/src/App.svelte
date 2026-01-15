@@ -1,190 +1,330 @@
 <script>
   import { pb } from "./lib/pb.js";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";  // tick : attend que Svelte ait fini de mettre à jour le DOM après un changement de state
   import Markdown from "svelte-exmarkdown";
-  import { tick } from "svelte";
 
-  // liste des variables
+  // ---- API Mistral
   const apiUrl = "https://api.mistral.ai/v1/chat/completions";
-  let apiKeyDraft = $state(""); // nous sert de brouillons pour enregistrer ce que tape le user
-  let apiKey = $state(""); // version finale du token que l'on envoie a mistral
-  let userText = $state("");
-  let messages = $state([]);
-  let error = $state("");
-  let isLoading = $state(false); // variable boolean s'il on est dans une requete a mistral ou non
-  let bottomRef; // création d'une ancre pour le scroll
-  let conversations = $state([]); // on stock un tableau avec les conv
-  let activeConversationsId = $state(""); // on stock l'ID de la conversation en cours
-  let newConversationTitle = $state(""); // Variable pour stocker la nouvelle conversation
 
-  // créer une conversation 
-  async function createConversation(e) {   
-    e.preventDefault();
-    const title = newConversationTitle.trim();
-    if (!title) {
-      error = "Champs a remplir";
-      return;
-    }
-    const created = await pb.collection("conversations").create({ title });
-    newConversationTitle = "";
-    await loadConversations();
-    activeConversationsId = created.id;
-    await loadMessages(created.id);
+  // ---- $tate 
+  let apiKeyDraft = $state(""); // Brouillon de l'input du user
+  let apiKey = $state(""); // version finale du token que l'on envoie a mistral
+
+  let userText = $state(""); // input de l'user
+  let messages = $state([]); // [{ role, content, conversation }]
+  let error = $state(""); // stock les messages d'erreur
+
+  let isLoading = $state(false); // état "requête enc cours", désactive input/button et affiche "L'Ia écrit...""
+
+  // ---- Conversations
+  let conversations = $state([]); // liste PB
+  let activeConversationsId = $state(""); // id de la conv active
+  let newConversationTitle = $state("");
+
+  // ---- Scroll
+  let bottomRef; // référence DOM (bind:this)
+
+  // -------------------------
+  // Utils
+  // -------------------------
+  async function scrollToBottom() {
+    await tick(); // attendre que le DOM soit à jour
+    bottomRef?.scrollIntoView({ behavior: "smooth" }); // permet de scroller vers le point de réf bottomRef
   }
-  // charger conversation de pocketbase
+
+  // -------------------------
+  // PocketBase : Conversations
+  // -------------------------
+
+  /**
+   * loadConversations
+   * -> récupère toutes les conversations depuis PB
+   * -> triées par -updated (la + récemment modifiée en haut)
+   * -> si aucune conversation active sélectionnée, on sélectionne la première*/
   async function loadConversations() {
     error = "";
-    conversations = await pb
-      .collection("conversations")
-      .getFullList({ sort: "-updated" });
-    if (!activeConversationsId && conversations.length >= 1) {
-      activeConversationsId = conversations[0].id;
-    } else activeConversationsId = "";
-  }
-
-  // supprimer une conversation
-
-  async function deleteConversation(conversationId){
-    const messagesToDelete = await pb.collection("messages").getFullList({filter: `conversation="${conversationId}"`})
-    for ( const message of messagesToDelete ){
-      await pb.collection("messages").delete(message.id)}
-      await pb.collection("conversations").delete(conversationId);
-      await loadConversations()
-      await loadMessages()  
-      
     
+    conversations = await pb.collection("conversations").getFullList({ sort: "-updated" });
+    // Si aucune active, on prend la première dispo
+    if (!activeConversationsId && conversations.length > 0) {
+      activeConversationsId = conversations[0].id;
     }
-  // fonction pour charger l'historique de pocketbase
-  async function loadMessages(conversationId) {
-    error = ""; // vide la avriable error pour évité les vieux message d'erreur qu'il pourrait avoir
-    const records = await pb
-      .collection("messages")
-      .getFullList({
-        sort: "created",
-        filter: `conversation="${conversationId}"`,
-      }); // on stock dans record chaque item de la bdd .getfulllist trié par date de création qui se trouve dans pb (import plus de pocketbase).collection(notre collection pocketbase puis notre bdd "messages")
-    messages = records.map((r) => {
-      //on créer un tableau dans message avec la fonction map() fonctionne comme une boucle
-
-      return {
-        role: r.role, // on retourne donc le role
-        content: r.content, // et le content
-      };
-    });
-    scrollToBottom();
-  }
-  async function scrollToBottom() {
-    // function permettant de scroller vers le bas de la conversation
-    await tick(); // attend que Svelte ait fini de mettre à jour le DOM après un changement de state
-    bottomRef?.scrollIntoView({ behavior: "smooth" }); // scroll jusqu'au repére bottomref s'il existe en scrollant de manière smooth
   }
 
-  // fonction async pour gérer l'appel a mistral
-  async function callMistral(e) {
-    e.preventDefault(); // empeche le rafraichissement de la page
+  /**
+   * createConversation
+   * -> crée une nouvelle conversation dans PB
+   * -> rafraîchit la sidebar (loadConversations)
+   * -> met la nouvelle conversation en active
+   * -> charge les messages (vide au début)
+   */
+  async function createConversation(e) {
+    e.preventDefault();
     error = "";
 
-    const token = apiKey.trim(); // on stock la clé api avec .trim qui permet de ne pas prendre en compte les espace avant et après inutile
-    const prompt = userText.trim(); // on stock ce que le user tape
-    if (!token || !prompt) {
-      // si l'un des deux vide alors met a jour error et l'on sort de la function
-      error = "Il faut un token et un message";
+    const title = newConversationTitle.trim();
+    if (!title) {
+      error = "Champs à remplir";
       return;
     }
-    if (!activeConversationsId) {
-      error =
-        "Crée ou sélectionne une conversation avant d’envoyer un message.";
-      return;
-    }
-    isLoading = true; // bascule isLoading en true car les conditions sont remplis pour passer a la suite
-    scrollToBottom(); // permet d'afficher l'IA écrit le temps que la réponse nous parvienne
-    const payload = {
-      // si ok on stock dans payload un objet qui contien le model IA et un tableau de messages que l'on enverra a mistral
-      model: "mistral-large-latest",
-      messages: [{ role: "user", content: prompt }],
-    };
-    messages.push({
-      //on ajoute au tableau messages ligne 10 le "prompt" du user
-      role: "user",
-      content: prompt,
+
+    // Création dans PocketBase
+    const created = await pb.collection("conversations").create({ title });
+
+    newConversationTitle = "";
+
+    // refresh sidebar + activer la nouvelle conv + charger ses messages
+    await loadConversations();
+    activeConversationsId = created.id;
+    await loadMessages(activeConversationsId);
+  }
+
+    /**
+   * selectConversation
+   * -> appelée quand l’utilisateur clique sur une conversation
+   * -> on met l’ID actif
+   * -> on recharge les messages de cette conv
+   */
+  async function selectConversation(conversationId) {
+    activeConversationsId = conversationId;
+    await loadMessages(conversationId);
+  }
+
+    /**
+   * deleteConversation
+   * -> supprime une conversation ET ses messages
+   *
+   * - récupérer tous les messages de la conv
+   * - delete chaque message
+   * - delete la conversation
+   *
+   * Puis on refresh l’UI :
+   * - reload conversations
+   * - si une conversation existe encore => on affiche la 1ère
+   * - sinon => messages=[] et active=""
+   */
+  async function deleteConversation(conversationId) {
+    error = "";
+
+    // 1) récupérer tous les messages de cette conversation
+    const messagesToDelete = await pb.collection("messages").getFullList({
+      filter: `conversation="${conversationId}"`,
     });
-    scrollToBottom(); //scroll lorsqu'on push le message du user
-    payload.messages = messages; // on connecet le tableau messages de payload ligne 26 avec notre tableau ligne 10 pour que mistral dispose de l'historique
-    try {
-      // le try nous sert pour gérer les erreur type réseau ne focntione pas sans bloqué l'app
-      await pb.collection("messages").create({
-        // ajoute a notre bdd pocketbase l'input du user et await parce que l'on attends une réponse de pocketbase
-        role: "user",
-        content: prompt,
-        conversation: activeConversationsId,
-      });
-      const response = await fetch(apiUrl, {
-        // ici on fetch l'apiurl stcoker plus haut avec le bon endpoint
-        method: "POST", //  la method post pour envoyer a l'api mistral
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          Authorization: `Bearer ${token}`, //ici on place le token pour vérif de la part de mistral
-        },
-        body: JSON.stringify(payload), // on convertit l'objet payload en text JSON poour envoie a mistral
-      });
-      if (!response.ok) {
-        // si le if different response true alors on affiche erreur
-        const txt = await response.text(); // on stock le text de response dans txt
-        error = `Erreur API (${response.status}) : ${txt}`; // on stock dans error l'erreur avec la response status (code erreur) : response.text
-        return; // et l'on sort de la function
-      } // si response.ok === true alors on continue
-      const data = await response.json(); //on stock dans data la response du fetch que l'on met .json
-      messages.push({
-        // et l'on push donc la réponse de mistral dans notre tableau messages
-        role: "assistant", //on précise bien le role assistant pour bien différencier user et assistant
-        content: data.choices[0].message.content, // on ajout la réponse de l'ia dans le content de notre tableau
-      });
-      scrollToBottom(); // scroll lorsque l'on push le message de l'ia
-      await pb.collection("messages").create({
-        // créer dans Pocketbase un ligne réponse de l'ia avec.create
-        role: "assistant",
-        content: data.choices[0].message.content,
-        conversation: activeConversationsId,
-      });
-      userText = ""; // on renitialise la zone texte du user
-    } catch (e) {
-      // si le try echoue on arrive ici et on stock dans error une erreur qui ne peut etre que reseau
-      error = "Erreur réseau (impossible de contacter Mistral)";
-    } finally {
-      isLoading = false; //pour qu'aorès le try la valeur de isLoading revient systematiquement a false
+
+    // 2) supprimer chaque message
+    for (const msg of messagesToDelete) {
+      await pb.collection("messages").delete(msg.id);
+    }
+
+    // 3) supprimer la conversation
+    await pb.collection("conversations").delete(conversationId);
+
+    // 4) refresh sidebar
+    await loadConversations();
+
+    // 5) décider quoi afficher après suppression
+    if (conversations.length > 0) {
+      activeConversationsId = conversations[0].id;
+      await loadMessages(activeConversationsId);
+    } else {
+      activeConversationsId = "";
+      messages = [];
     }
   }
 
-  onMount(async () => {
-    // notre function au chargement de la page pour gérer le localstorage
-    const saved = localStorage.getItem("mistral_api_key"); // on récupére la la clé api du localstorage
-    if (saved) {
-      apiKey = saved; // s'il y en une alors on la sotck dans apikey
-      await loadConversations();
-      await loadMessages(activeConversationsId);
-    } // on lance la fonction au chargement de la page et si il y a une clé api ;
-  });
-  function saveToken() {
-    // sauvegarde d'une clé api
-    const t = apiKeyDraft.trim(); // on stock la clé que le user rentre
-    if (!t) {
-      // si vide alors on affiche message puis on sort de la function
-      error = "tu dois saisir un token";
+  // -------------------------
+  // PocketBase : Messages
+  // -------------------------
+
+    /**
+   * loadMessages(conversationId)
+   * -> récupère les messages d’UNE conversation
+   * -> triés par date "created" (chronologique)
+   */
+  async function loadMessages(conversationId) {
+    error = "";
+
+    // Si aucune conversation => UI vide
+    if (!conversationId) {
+      messages = [];
       return;
     }
-    localStorage.setItem("mistral_api_key", t); // si ok alors on stock dans le localstorage la clé api
+
+    // Récupération via PocketBase
+    const records = await pb.collection("messages").getFullList({
+      sort: "created",
+      filter: `conversation="${conversationId}"`,
+    });
+
+    // On transforme les records PocketBase en format UI simple
+    messages = records.map((r) => ({
+      role: r.role,
+      content: r.content,
+    }));
+
+    await scrollToBottom();
+  }
+
+  // -------------------------
+  // Token (localStorage)
+  // -------------------------
+
+    /**
+   * onMount :
+   * -> au chargement, on cherche si un token existe en localStorage
+   * -> si oui, on le met dans apiKey (ça débloque l’app)
+   * -> puis on charge conversations + messages de la conversation active
+   */
+  onMount(async () => {
+    const saved = localStorage.getItem("mistral_api_key");
+    if (saved) {
+      apiKey = saved;
+
+      // Charger les conversations puis les messages de la conv active
+      await loadConversations();
+      await loadMessages(activeConversationsId);
+    }
+  });
+
+    /**
+   * saveToken
+   * -> validation du token tapé
+   * -> stock dans localStorage
+   * -> copie dans apiKey (token final)
+   * -> vide apiKeyDraft
+   */
+  function saveToken(e) {
+    e.preventDefault();
+    error = "";
+
+    const t = apiKeyDraft.trim();
+    if (!t) {
+      error = "Tu dois saisir un token";
+      return;
+    }
+
+    localStorage.setItem("mistral_api_key", t);
     apiKey = t;
     apiKeyDraft = "";
-    error = ""; // et ici on rénitialise les const apikeydraft et error
   }
+
+    /**
+   * removeToken
+   * -> supprime le token du localStorage
+   * -> reset toute l’app (state)
+   */
   function removeToken() {
-    // ici function pour effacer la clé api
     localStorage.removeItem("mistral_api_key");
+    apiKeyDraft = "";
     apiKey = "";
+
+    conversations = [];
+    activeConversationsId = "";
     messages = [];
     userText = "";
     error = "";
+    isLoading = false;
+  }
+
+  // -------------------------
+  // Mistral
+  // -------------------------
+    /**
+   * callMistral
+   * -> appelée au submit du form du chat
+   *
+   * Etapes :
+   * 1) validation (token + prompt + conversation)
+   * 2) UI : push message user dans messages
+   * 3) PB : save message user
+   * 4) payload : historique complet (messages[])
+   * 5) fetch mistral
+   * 6) UI : push réponse assistant
+   * 7) PB : save réponse assistant
+   */
+  async function callMistral(e) {
+    e.preventDefault();
+    error = "";
+
+    const token = apiKey.trim();
+    const prompt = userText.trim();
+
+    // validation
+    if (!token || !prompt) {
+      error = "Il faut un token et un message";
+      return;
+    }
+
+    // obligatoire : une conversation active
+    if (!activeConversationsId) {
+      error = "Crée ou sélectionne une conversation avant d’envoyer un message.";
+      return;
+    }
+
+    isLoading = true;
+
+    // 1) UI : push message user
+    messages.push({ role: "user", content: prompt });
+    userText = "";
+    await scrollToBottom();
+
+    // 2) PB : sauver message user
+    await pb.collection("messages").create({
+      role: "user",
+      content: prompt,
+      conversation: activeConversationsId,
+    });
+
+    // 3) Payload : historique de la conversation active
+    const payload = {
+      model: "mistral-large-latest",
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    };
+
+    try {
+    // 4) fetch Mistral
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      // gestion erreurs API
+      if (!response.ok) {
+        const txt = await response.text();
+        error = `Erreur API (${response.status}) : ${txt}`;
+        return;
+      }
+
+      // 5) parsing réponse JSON
+      const data = await response.json();
+
+      // extraction réponse assistant 
+      // ? = si valeur gauche existe alors continue sinon undefined
+      // ?? = si à gauche = null ou undefined alors ""
+      const assistantText = data.choices?.[0]?.message?.content ?? "";
+
+      // 6) UI : push réponse assistant
+      messages.push({ role: "assistant", content: assistantText });
+      await scrollToBottom();
+
+      // 7) PB : sauvegarde réponse assistant
+      await pb.collection("messages").create({
+        role: "assistant",
+        content: assistantText,
+        conversation: activeConversationsId,
+      });
+    } catch (err) {
+      // erreur réseau (serveur down / offline / CORS / etc.)
+      error = "Erreur réseau (impossible de contacter Mistral)";
+    } finally {
+      // quoi qu’il arrive (succès ou erreur), on coupe le loading
+      isLoading = false;
+    }
   }
 </script>
 
