@@ -1,9 +1,9 @@
 <script>
-  import { pb } from "./lib/pb.js"
+  import { pb } from "./lib/pb.js";
   import { onMount } from "svelte";
   import Markdown from "svelte-exmarkdown";
-  import { tick } from "svelte"; 
-  
+  import { tick } from "svelte";
+
   // liste des variables
   const apiUrl = "https://api.mistral.ai/v1/chat/completions";
   let apiKeyDraft = $state(""); // nous sert de brouillons pour enregistrer ce que tape le user
@@ -13,25 +13,71 @@
   let error = $state("");
   let isLoading = $state(false); // variable boolean s'il on est dans une requete a mistral ou non
   let bottomRef; // création d'une ancre pour le scroll
-  
-  
-  
-  // fonction pour charger l'historique de pocketbase
-  async function loadMessages(){
-  error = ""  // vide la avriable error pour évité les vieux message d'erreur qu'il pourrait avoir 
-  const records = await pb.collection("messages").getFullList({sort:"created"}) // on stock dasn record chaque item de la bdd .getfulllist trié par date de création qui se trouve dans pb (import plus de pocketbase).collection(notre collection pocketbase puis notre bdd "messages")
-  messages =records.map((r) => { //on créer un tableau dans message avec la fonction map() fonctionne comme une boucle 
-  scrollToBottom();  
-    return {
-      role: r.role,   // on retourne donc le role 
-      content: r.content  // et le content
+  let conversations = $state([]); // on stock un tableau avec les conv
+  let activeConversationsId = $state(""); // on stock l'ID de la conversation en cours
+  let newConversationTitle = $state(""); // Variable pour stocker la nouvelle conversation
+
+  // créer une conversation 
+  async function createConversation(e) {   
+    e.preventDefault();
+    const title = newConversationTitle.trim();
+    if (!title) {
+      error = "Champs a remplir";
+      return;
     }
-  })
+    const created = await pb.collection("conversations").create({ title });
+    newConversationTitle = "";
+    await loadConversations();
+    activeConversationsId = created.id;
+    await loadMessages(created.id);
   }
-async function scrollToBottom() { // function permettant de scroller vers le bas de la conversation 
-  await tick(); // attend que Svelte ait fini de mettre à jour le DOM après un changement de state
-  bottomRef?.scrollIntoView({ behavior: "smooth" }); // scroll jusqu'au repére bottomref s'il existe en scrollant de manière smooth 
-}
+  // charger conversation de pocketbase
+  async function loadConversations() {
+    error = "";
+    conversations = await pb
+      .collection("conversations")
+      .getFullList({ sort: "-updated" });
+    if (!activeConversationsId && conversations.length >= 1) {
+      activeConversationsId = conversations[0].id;
+    } else activeConversationsId = "";
+  }
+
+  // supprimer une conversation
+
+  async function deleteConversation(conversationId){
+    const messagesToDelete = await pb.collection("messages").getFullList({filter: `conversation="${conversationId}"`})
+    for ( const message of messagesToDelete ){
+      await pb.collection("messages").delete(message.id)}
+      await pb.collection("conversations").delete(conversationId);
+      await loadConversations()
+      await loadMessages()  
+      
+    
+    }
+  // fonction pour charger l'historique de pocketbase
+  async function loadMessages(conversationId) {
+    error = ""; // vide la avriable error pour évité les vieux message d'erreur qu'il pourrait avoir
+    const records = await pb
+      .collection("messages")
+      .getFullList({
+        sort: "created",
+        filter: `conversation="${conversationId}"`,
+      }); // on stock dans record chaque item de la bdd .getfulllist trié par date de création qui se trouve dans pb (import plus de pocketbase).collection(notre collection pocketbase puis notre bdd "messages")
+    messages = records.map((r) => {
+      //on créer un tableau dans message avec la fonction map() fonctionne comme une boucle
+
+      return {
+        role: r.role, // on retourne donc le role
+        content: r.content, // et le content
+      };
+    });
+    scrollToBottom();
+  }
+  async function scrollToBottom() {
+    // function permettant de scroller vers le bas de la conversation
+    await tick(); // attend que Svelte ait fini de mettre à jour le DOM après un changement de state
+    bottomRef?.scrollIntoView({ behavior: "smooth" }); // scroll jusqu'au repére bottomref s'il existe en scrollant de manière smooth
+  }
 
   // fonction async pour gérer l'appel a mistral
   async function callMistral(e) {
@@ -45,7 +91,12 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
       error = "Il faut un token et un message";
       return;
     }
-    isLoading = true; // bascule isLoading en true car les conditions sont remplis pour passer a la suite 
+    if (!activeConversationsId) {
+      error =
+        "Crée ou sélectionne une conversation avant d’envoyer un message.";
+      return;
+    }
+    isLoading = true; // bascule isLoading en true car les conditions sont remplis pour passer a la suite
     scrollToBottom(); // permet d'afficher l'IA écrit le temps que la réponse nous parvienne
     const payload = {
       // si ok on stock dans payload un objet qui contien le model IA et un tableau de messages que l'on enverra a mistral
@@ -56,14 +107,16 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
       //on ajoute au tableau messages ligne 10 le "prompt" du user
       role: "user",
       content: prompt,
-    })
+    });
     scrollToBottom(); //scroll lorsqu'on push le message du user
     payload.messages = messages; // on connecet le tableau messages de payload ligne 26 avec notre tableau ligne 10 pour que mistral dispose de l'historique
     try {
       // le try nous sert pour gérer les erreur type réseau ne focntione pas sans bloqué l'app
-      await pb.collection("messages").create({ // ajoute a notre bdd pocketbase l'input du user et await parce que l'on attends une réponse de pocketbase
-      role: "user",
-      content: prompt
+      await pb.collection("messages").create({
+        // ajoute a notre bdd pocketbase l'input du user et await parce que l'on attends une réponse de pocketbase
+        role: "user",
+        content: prompt,
+        conversation: activeConversationsId,
       });
       const response = await fetch(apiUrl, {
         // ici on fetch l'apiurl stcoker plus haut avec le bon endpoint
@@ -88,26 +141,29 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
         content: data.choices[0].message.content, // on ajout la réponse de l'ia dans le content de notre tableau
       });
       scrollToBottom(); // scroll lorsque l'on push le message de l'ia
-      await pb.collection("messages").create({ // créer dans Pocketbase un ligne réponse de l'ia avec.create
+      await pb.collection("messages").create({
+        // créer dans Pocketbase un ligne réponse de l'ia avec.create
         role: "assistant",
-        content: data.choices[0].message.content
-    })
+        content: data.choices[0].message.content,
+        conversation: activeConversationsId,
+      });
       userText = ""; // on renitialise la zone texte du user
     } catch (e) {
       // si le try echoue on arrive ici et on stock dans error une erreur qui ne peut etre que reseau
       error = "Erreur réseau (impossible de contacter Mistral)";
-    }
-    finally {
+    } finally {
       isLoading = false; //pour qu'aorès le try la valeur de isLoading revient systematiquement a false
     }
   }
 
-  onMount(() => {  
+  onMount(async () => {
     // notre function au chargement de la page pour gérer le localstorage
     const saved = localStorage.getItem("mistral_api_key"); // on récupére la la clé api du localstorage
-    if (saved){
+    if (saved) {
       apiKey = saved; // s'il y en une alors on la sotck dans apikey
-      loadMessages()} // on lance la fonction au chargement de la page et si il y a une clé api ; 
+      await loadConversations();
+      await loadMessages(activeConversationsId);
+    } // on lance la fonction au chargement de la page et si il y a une clé api ;
   });
   function saveToken() {
     // sauvegarde d'une clé api
@@ -155,22 +211,33 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
     <aside class="conversation">
       <h2>Conversations</h2>
       <ul class="conversation-list">
-        <li class="conversation-item">
-          <button class="conversation-item-open" type="button"
-            ><span class="conversation-item-name">Conversation 1</span></button
-          >
-          <button
-            class="remove-button"
-            type="button"
-            aria-label="Supprime la conversation">X</button
-          >
-        </li>
+        {#each conversations as conversation}
+          <li class="conversation-item">
+            <button
+              class="conversation-item-open"
+              type="button"
+              onclick={() => {
+                activeConversationsId = conversation.id;
+                loadMessages(conversation.id);
+              }}
+              ><span class="conversation-item-name">{conversation.title}</span
+              ></button
+            >
+            <button
+              class="remove-button"
+              type="button"
+              aria-label="Supprime la conversation"
+              onclick={() => deleteConversation(conversation.id)}>X</button
+            >
+          </li>
+        {/each}
       </ul>
-      <form class="new-conversation">
+      <form class="new-conversation" onsubmit={createConversation}>
         <input
           type="text"
           placeholder="Nouvelle Conversation"
           class="new-conversation-area"
+          bind:value={newConversationTitle}
         />
         <button type="submit" class="submit-button">Créer</button>
       </form>
@@ -180,7 +247,7 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
         {#each messages as message}
           {#if message.role === "assistant"}
             <div class="message ia-message">
-              <div class= "markdown-body">
+              <div class="markdown-body">
                 <Markdown md={message.content} />
               </div>
             </div>
@@ -191,8 +258,7 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
           {/if}
         {/each}
         {#if isLoading}
-        <div class = "typing-indicator"> L'IA écrit...
-        </div>
+          <div class="typing-indicator">L'IA écrit...</div>
         {/if}
         <div bind:this={bottomRef}></div>
       </div>
@@ -205,8 +271,9 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
           disabled={isLoading}
         />
         <button type="submit" class="send-button" disabled={isLoading}>
-          {#if isLoading}Envoi en cours ... 
-          {:else} Envoyer 
+          {#if isLoading}Envoi en cours ...
+          {:else}
+            Envoyer
           {/if}
         </button>
       </form>
@@ -342,10 +409,10 @@ async function scrollToBottom() { // function permettant de scroller vers le bas
     justify-content: end;
   }
   .typing-indicator {
-  font-size: 0.85rem;
-  color: #6c757d;
-  margin-bottom: 1rem;
-  font-style: italic;
+    font-size: 0.85rem;
+    color: #6c757d;
+    margin-bottom: 1rem;
+    font-style: italic;
   }
   .markdown-body {
     padding: 1rem;
