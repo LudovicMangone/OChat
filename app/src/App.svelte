@@ -1,17 +1,17 @@
 <script>
   import { pb } from "./lib/pb.js";
-  import { onMount, tick } from "svelte";  // tick : attend que Svelte ait fini de mettre à jour le DOM après un changement de state
+  import { onMount, tick } from "svelte"; // tick : attend que Svelte ait fini de mettre à jour le DOM après un changement de state
   import Markdown from "svelte-exmarkdown";
 
   // ---- API Mistral
   const apiUrl = "https://api.mistral.ai/v1/chat/completions";
 
-  // ---- $tate 
+  // ---- $ State
   let apiKeyDraft = $state(""); // Brouillon de l'input du user
   let apiKey = $state(""); // version finale du token que l'on envoie a mistral
 
   let userText = $state(""); // input de l'user
-  let messages = $state([]); // [{ role, content, conversation }]
+  let messages = $state([]); // [{ role, content, created }]
   let error = $state(""); // stock les messages d'erreur
 
   let isLoading = $state(false); // état "requête enc cours", désactive input/button et affiche "L'Ia écrit...""
@@ -24,12 +24,25 @@
   // ---- Scroll
   let bottomRef; // référence DOM (bind:this)
 
+  let userInputRef; 
+
   // -------------------------
-  // Utils
+  // Fonction pour le scroll
   // -------------------------
   async function scrollToBottom() {
     await tick(); // attendre que le DOM soit à jour
     bottomRef?.scrollIntoView({ behavior: "smooth" }); // permet de scroller vers le point de réf bottomRef
+  }
+  // -------------------------
+  // Fonction pour changer le format de date
+  // -------------------------
+  function formatDateTime(isoString) {
+    if (!isoString) return "";
+    const d = new Date(isoString);
+    return new Intl.DateTimeFormat("fr-FR", {
+      dateStyle: "short", // date courte (ex: 16/01/26)
+      timeStyle: "short", // heure courte (ex: 10:32)
+    }).format(d);
   }
 
   // -------------------------
@@ -43,8 +56,10 @@
    * -> si aucune conversation active sélectionnée, on sélectionne la première*/
   async function loadConversations() {
     error = "";
-    
-    conversations = await pb.collection("conversations").getFullList({ sort: "-updated" });
+
+    conversations = await pb
+      .collection("conversations")
+      .getFullList({ sort: "-updated" });
     // Si aucune active, on prend la première dispo
     if (!activeConversationsId && conversations.length > 0) {
       activeConversationsId = conversations[0].id;
@@ -77,9 +92,12 @@
     await loadConversations();
     activeConversationsId = created.id;
     await loadMessages(activeConversationsId);
+    
+    await tick();
+    userInputRef?.focus()
   }
 
-    /**
+  /**
    * selectConversation
    * -> appelée quand l’utilisateur clique sur une conversation
    * -> on met l’ID actif
@@ -90,7 +108,7 @@
     await loadMessages(conversationId);
   }
 
-    /**
+  /**
    * deleteConversation
    * -> supprime une conversation ET ses messages
    *
@@ -136,7 +154,7 @@
   // PocketBase : Messages
   // -------------------------
 
-    /**
+  /**
    * loadMessages(conversationId)
    * -> récupère les messages d’UNE conversation
    * -> triés par date "created" (chronologique)
@@ -160,6 +178,7 @@
     messages = records.map((r) => ({
       role: r.role,
       content: r.content,
+      created: r.created, // string ISO de PocketBase
     }));
 
     await scrollToBottom();
@@ -169,7 +188,7 @@
   // Token (localStorage)
   // -------------------------
 
-    /**
+  /**
    * onMount :
    * -> au chargement, on cherche si un token existe en localStorage
    * -> si oui, on le met dans apiKey (ça débloque l’app)
@@ -186,7 +205,7 @@
     }
   });
 
-    /**
+  /**
    * saveToken
    * -> validation du token tapé
    * -> stock dans localStorage
@@ -208,7 +227,7 @@
     apiKeyDraft = "";
   }
 
-    /**
+  /**
    * removeToken
    * -> supprime le token du localStorage
    * -> reset toute l’app (state)
@@ -229,7 +248,7 @@
   // -------------------------
   // Mistral
   // -------------------------
-    /**
+  /**
    * callMistral
    * -> appelée au submit du form du chat
    *
@@ -257,23 +276,30 @@
 
     // obligatoire : une conversation active
     if (!activeConversationsId) {
-      error = "Crée ou sélectionne une conversation avant d’envoyer un message.";
+      error =
+        "Crée ou sélectionne une conversation avant d’envoyer un message.";
       return;
     }
 
     isLoading = true;
 
-    // 1) UI : push message user
-    messages.push({ role: "user", content: prompt });
-    userText = "";
-    await scrollToBottom();
-
-    // 2) PB : sauver message user
-    await pb.collection("messages").create({
+    // 1) PB : sauver message user
+    const userRecord = await pb.collection("messages").create({
       role: "user",
       content: prompt,
       conversation: activeConversationsId,
     });
+
+    // 2) UI : push message user
+    messages.push({
+      role: "user",
+      content: prompt,
+      created: userRecord.created, //la date de création
+    });
+    userText = "";
+    await tick();
+    userInputRef?.focus();
+    await scrollToBottom();
 
     // 3) Payload : historique de la conversation active
     const payload = {
@@ -282,7 +308,7 @@
     };
 
     try {
-    // 4) fetch Mistral
+      // 4) fetch Mistral
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: {
@@ -303,27 +329,33 @@
       // 5) parsing réponse JSON
       const data = await response.json();
 
-      // extraction réponse assistant 
+      // extraction réponse assistant
       // ? = si valeur gauche existe alors continue sinon undefined
       // ?? = si à gauche = null ou undefined alors ""
       const assistantText = data.choices?.[0]?.message?.content ?? "";
 
-      // 6) UI : push réponse assistant
-      messages.push({ role: "assistant", content: assistantText });
-      await scrollToBottom();
-
-      // 7) PB : sauvegarde réponse assistant
-      await pb.collection("messages").create({
+      // 6) PB : sauvegarde réponse assistant
+      const assistantRecord = await pb.collection("messages").create({
         role: "assistant",
         content: assistantText,
         conversation: activeConversationsId,
       });
-    } catch (err) {
+
+      // 7) UI : push réponse assistant
+      messages.push({
+        role: "assistant",
+        content: assistantText,
+        created: assistantRecord.created, //la date de création
+      });
+      await scrollToBottom();
+    } catch (error) {
       // erreur réseau (serveur down / offline / CORS / etc.)
       error = "Erreur réseau (impossible de contacter Mistral)";
     } finally {
       // quoi qu’il arrive (succès ou erreur), on coupe le loading
       isLoading = false;
+      await tick()
+      userInputRef?.focus();
     }
   }
 </script>
@@ -347,7 +379,6 @@
       {/if}
     </section>
   {:else}
-    <button type="button" onclick={removeToken}> Oublier le token </button>
     <aside class="conversation">
       <h2>Conversations</h2>
       <ul class="conversation-list">
@@ -360,6 +391,7 @@
                 activeConversationsId = conversation.id;
                 loadMessages(conversation.id);
               }}
+              disabled={isLoading}
               ><span class="conversation-item-name">{conversation.title}</span
               ></button
             >
@@ -381,19 +413,38 @@
         />
         <button type="submit" class="submit-button">Créer</button>
       </form>
+      <div class="sidebar-footer">
+    <button
+      type="button"
+      class="remove-token-button"
+      onclick={removeToken}
+    >
+      🔐 Oublier le token
+    </button>
+  </div>
     </aside>
     <section class="chat">
       <div class="chat-scrolling-area">
         {#each messages as message}
           {#if message.role === "assistant"}
             <div class="message ia-message">
-              <div class="markdown-body">
-                <Markdown md={message.content} />
+              <div class="bubble">
+                <div class="markdown-body">
+                  <Markdown md={message.content} />
+                </div>
+                <div class="message-date">
+                  {formatDateTime(message.created)}
+                </div>
               </div>
             </div>
           {:else}
             <div class="message user-message">
-              <p>{message.content}</p>
+              <div class="bubble">
+                <p>{message.content}</p>
+                <div class="message-date">
+                  {formatDateTime(message.created)}
+                </div>
+              </div>
             </div>
           {/if}
         {/each}
@@ -408,6 +459,7 @@
           placeholder="Envoyer un message"
           class="user-input"
           bind:value={userText}
+          bind:this={userInputRef}
           disabled={isLoading}
         />
         <button type="submit" class="send-button" disabled={isLoading}>
@@ -498,6 +550,11 @@
     right: 0.5rem;
     padding: 0.5rem;
   }
+  .remove-button:hover {
+    background-color:rgba(255, 0, 0, 0.715) ;
+    color: var(--color-balance-dark);
+    transition: ease-in-out 0.3s;
+  }
   .new-conversation {
     display: flex;
     flex-direction: column;
@@ -520,6 +577,29 @@
     padding: 0.8rem;
     cursor: pointer;
   }
+  .sidebar-footer {
+  width: 100%;
+  padding: 1rem;
+  border-top: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.remove-token-button {
+  width: 100%;
+  padding: 0.6rem;
+  font-size: 0.85rem;
+
+  background: transparent;
+  border: 1px solid var(--color-balance-dark);
+  border-radius: 6px;
+
+  color: var(--color-balance-light);
+  cursor: pointer;
+}
+
+.remove-token-button:hover {
+  background-color: rgba(255, 0, 0, 0.948);
+}
+
   .chat {
     height: 50vh;
     width: 100%;
@@ -539,14 +619,26 @@
     flex-grow: 1;
   }
   .message {
-    color: var(--color-balance-dark);
-    border-radius: 10px;
     margin-bottom: 1rem;
   }
-  .user-message {
-    background-color: var(--color-balance-lighter);
+  .ia-message {
     display: flex;
-    justify-content: end;
+    justify-content: flex-start;
+  }
+  .user-message {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .bubble {
+    max-width: 70%;
+    display: flex;
+    flex-direction: column;
+  }
+  .message-date {
+    font-size: 0.75rem;
+    opacity: 0.7;
+    margin-top: 0.25rem;
+    padding: 0 0.5rem;
   }
   .typing-indicator {
     font-size: 0.85rem;
@@ -557,8 +649,25 @@
   .markdown-body {
     padding: 1rem;
     border-radius: 10px;
-    max-width: 70%;
     background-color: var(--color-ia-message);
+    color: var(--color-balance-dark);
+  }
+  .user-message .bubble p {
+    margin: 0;
+    padding: 1rem;
+    border-radius: 10px;
+    background-color: var(--color-balance-lighter);
+    color: var(--color-balance-dark);
+  }
+  .message-date {
+    font-size: 0.75rem;
+    opacity: 1;
+    margin-top: 0.25rem;
+    padding: 0 0.25rem;
+    color: var(--color-balance-dark);
+  }
+  .user-message {
+    text-align: right;
     color: var(--color-balance-dark);
   }
   .input-user-area {
