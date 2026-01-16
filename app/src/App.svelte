@@ -15,6 +15,7 @@
   let error = $state(""); // stock les messages d'erreur
 
   let isLoading = $state(false); // état "requête enc cours", désactive input/button et affiche "L'Ia écrit...""
+  let isCheckingToken = $state(false);
 
   // ---- Conversations
   let conversations = $state([]); // liste PB
@@ -24,7 +25,7 @@
   // ---- Scroll
   let bottomRef; // référence DOM (bind:this)
 
-  let userInputRef; 
+  let userInputRef; // référence au DOM (userInput)
 
   // -------------------------
   // Fonction pour le scroll
@@ -44,6 +45,30 @@
       timeStyle: "short", // heure courte (ex: 10:32)
     }).format(d);
   }
+  // -------------------------
+  // Fonction pour Vérifer le Token a l'entrée
+  // -------------------------
+
+  async function checkMistralToken(token) {
+    try {
+      const response = await fetch(apiUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          model: "mistral-small-latest",
+          messages: [{ role: "user", content: "ping" }],
+          max_tokens: 1,
+        }),
+      });
+
+      return response.ok;
+    } catch (err) {
+      return false;
+    }
+  }
 
   // -------------------------
   // PocketBase : Conversations
@@ -54,17 +79,21 @@
    * -> récupère toutes les conversations depuis PB
    * -> triées par -updated (la + récemment modifiée en haut)
    * -> si aucune conversation active sélectionnée, on sélectionne la première*/
-  async function loadConversations() {
-    error = "";
+async function loadConversations() {
+  error = "";
+  conversations = await pb.collection("conversations").getFullList({ sort: "-updated" });
 
-    conversations = await pb
-      .collection("conversations")
-      .getFullList({ sort: "-updated" });
-    // Si aucune active, on prend la première dispo
-    if (!activeConversationsId && conversations.length > 0) {
-      activeConversationsId = conversations[0].id;
-    }
+  if (conversations.length === 0) {
+    activeConversationsId = "";
+    return;
   }
+
+  // si l'actif n'existe pas OU n'est plus dans la liste -> fallback sur la 1ère
+  const stillExists = conversations.some((c) => c.id === activeConversationsId);
+  if (!activeConversationsId || !stillExists) {
+    activeConversationsId = conversations[0].id;
+  }
+}
 
   /**
    * createConversation
@@ -92,9 +121,9 @@
     await loadConversations();
     activeConversationsId = created.id;
     await loadMessages(activeConversationsId);
-    
+
     await tick();
-    userInputRef?.focus()
+    userInputRef?.focus();
   }
 
   /**
@@ -212,19 +241,33 @@
    * -> copie dans apiKey (token final)
    * -> vide apiKeyDraft
    */
-  function saveToken(e) {
+  async function saveToken(e) {
     e.preventDefault();
     error = "";
 
-    const t = apiKeyDraft.trim();
-    if (!t) {
+    const token = apiKeyDraft.trim();
+    if (!token) {
       error = "Tu dois saisir un token";
       return;
     }
 
-    localStorage.setItem("mistral_api_key", t);
-    apiKey = t;
+    isCheckingToken = true;
+
+    const isValid = await checkMistralToken(token);
+
+    isCheckingToken = false;
+
+    if (!isValid) {
+      error = "Token Mistral Invalide";
+      return;
+    }
+
+    localStorage.setItem("mistral_api_key", token);
+    apiKey = token;
     apiKeyDraft = "";
+
+    await loadConversations();
+    await loadMessages(activeConversationsId);
   }
 
   /**
@@ -352,9 +395,9 @@
       // erreur réseau (serveur down / offline / CORS / etc.)
       error = "Erreur réseau (impossible de contacter Mistral)";
     } finally {
-      // quoi qu’il arrive (succès ou erreur), on coupe le loading
+      // quoi qu’il arrive (succès ou erreur), on coupe le loading et l'on replace le curseur
       isLoading = false;
-      await tick()
+      await tick();
       userInputRef?.focus();
     }
   }
@@ -363,20 +406,32 @@
 <main>
   {#if !apiKey}
     <section class="token-screen">
-      <h2>Renseigne ton token Mistral</h2>
+      <div class="token-card">
+        <h1 class="title">Bienvenue sur O’Chat</h1>
+        <p class="subtitle">Powered by Mistral</p>
 
-      <form onsubmit={saveToken}>
-        <input
-          type="password"
-          placeholder="Token Mistral"
-          bind:value={apiKeyDraft}
-        />
-        <button type="submit">Valider</button>
-      </form>
+        <h2 class="token-title">Merci de renseigner votre token Mistral</h2>
 
-      {#if error}
-        <p style="color:red">{error}</p>
-      {/if}
+        <form class="token-form" onsubmit={saveToken}>
+          <input
+            class="token-input"
+            type="password"
+            placeholder="Token Mistral"
+            bind:value={apiKeyDraft}
+            disabled={isCheckingToken}
+          />
+          <button class="token-button" type="submit" disabled={isCheckingToken}>
+            {#if isCheckingToken}
+              Vérification...
+            {:else}
+              Valider
+            {/if}
+          </button>
+        </form>
+        {#if error}
+          <p class="token-error">{error}</p>
+        {/if}
+      </div>
     </section>
   {:else}
     <aside class="conversation">
@@ -414,14 +469,10 @@
         <button type="submit" class="submit-button">Créer</button>
       </form>
       <div class="sidebar-footer">
-    <button
-      type="button"
-      class="remove-token-button"
-      onclick={removeToken}
-    >
-      🔐 Oublier le token
-    </button>
-  </div>
+        <button type="button" class="remove-token-button" onclick={removeToken}>
+          🔐 Oublier le token
+        </button>
+      </div>
     </aside>
     <section class="chat">
       <div class="chat-scrolling-area">
@@ -471,9 +522,9 @@
       </form>
     </section>
   {/if}
-  {#if error}
-    <p style="color:red">{error}</p>
-  {/if}
+  {#if error && apiKey}
+  <p class="app-error">{error}</p>
+{/if}
 </main>
 
 <style>
@@ -487,6 +538,72 @@
   *::after {
     box-sizing: border-box;
   }
+  .token-screen {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background: var(--color-balance-light);
+  }
+
+  .token-card {
+    width: min(520px, 100%);
+    background: var(--color-balance-medium);
+    border-radius: 14px;
+    padding: 1.5rem;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
+  }
+
+  .title {
+    margin: 0;
+    font-size: 2rem;
+    color: var(--color-text);
+  }
+
+  .subtitle {
+    margin: 0.25rem 0 1rem 0;
+    opacity: 0.8;
+    color: var(--color-text);
+  }
+
+  .token-title {
+    margin: 0 0 0.75rem 0;
+    font-size: 1rem;
+    opacity: 0.9;
+    color: var(--color-text);
+  }
+
+  .token-form {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .token-input {
+    flex: 1;
+    padding: 0.75rem;
+    border: none;
+    border-radius: 8px;
+  }
+
+  .token-button {
+    padding: 0.75rem 1rem;
+    border: none;
+    border-radius: 8px;
+    background: var(--color-button);
+    color: var(--color-text);
+    cursor: pointer;
+  }
+
+  .token-button:hover {
+    filter: brightness(0.95);
+  }
+
+  .token-error {
+    margin-top: 0.75rem;
+    color: #b00020;
+    font-weight: bolder;
+  }
+
   aside {
     height: 50vh;
     width: 100%;
@@ -551,7 +668,7 @@
     padding: 0.5rem;
   }
   .remove-button:hover {
-    background-color:rgba(255, 0, 0, 0.715) ;
+    background-color: rgba(255, 0, 0, 0.715);
     color: var(--color-balance-dark);
     transition: ease-in-out 0.3s;
   }
@@ -578,27 +695,27 @@
     cursor: pointer;
   }
   .sidebar-footer {
-  width: 100%;
-  padding: 1rem;
-  border-top: 1px solid rgba(0, 0, 0, 0.1);
-}
+    width: 100%;
+    padding: 1rem;
+    border-top: 1px solid rgba(0, 0, 0, 0.1);
+  }
 
-.remove-token-button {
-  width: 100%;
-  padding: 0.6rem;
-  font-size: 0.85rem;
+  .remove-token-button {
+    width: 100%;
+    padding: 0.6rem;
+    font-size: 0.85rem;
 
-  background: transparent;
-  border: 1px solid var(--color-balance-dark);
-  border-radius: 6px;
+    background: transparent;
+    border: 1px solid var(--color-balance-dark);
+    border-radius: 6px;
 
-  color: var(--color-balance-light);
-  cursor: pointer;
-}
+    color: var(--color-balance-light);
+    cursor: pointer;
+  }
 
-.remove-token-button:hover {
-  background-color: rgba(255, 0, 0, 0.948);
-}
+  .remove-token-button:hover {
+    background-color: rgba(255, 0, 0, 0.948);
+  }
 
   .chat {
     height: 50vh;
