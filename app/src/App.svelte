@@ -297,12 +297,12 @@ async function loadConversations() {
    *
    * Etapes :
    * 1) validation (token + prompt + conversation)
-   * 2) UI : push message user dans messages
-   * 3) PB : save message user
+   * 2) PB : save message user
+   * 3) UI : push message user dans messages
    * 4) payload : historique complet (messages[])
    * 5) fetch mistral
-   * 6) UI : push réponse assistant
-   * 7) PB : save réponse assistant
+   * 6) PB : save réponse assistant
+   * 7) UI : push réponse assistant
    */
   async function callMistral(e) {
     e.preventDefault();
@@ -311,7 +311,7 @@ async function loadConversations() {
     const token = apiKey.trim();
     const prompt = userText.trim();
 
-    // validation
+    // 1) validation
     if (!token || !prompt) {
       error = "Il faut un token et un message";
       return;
@@ -326,14 +326,14 @@ async function loadConversations() {
 
     isLoading = true;
 
-    // 1) PB : sauver message user
+    // 2) PB : sauver message user
     const userRecord = await pb.collection("messages").create({
       role: "user",
       content: prompt,
       conversation: activeConversationsId,
     });
 
-    // 2) UI : push message user
+    // 3) UI : push message user
     messages.push({
       role: "user",
       content: prompt,
@@ -344,14 +344,14 @@ async function loadConversations() {
     userInputRef?.focus();
     await scrollToBottom();
 
-    // 3) Payload : historique de la conversation active
+    // 4) Payload : historique de la conversation active
     const payload = {
       model: "mistral-large-latest",
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
     };
 
     try {
-      // 4) fetch Mistral
+      // 5) fetch Mistral
       const response = await fetch(apiUrl, {
         method: "POST",
         headers: {
@@ -369,7 +369,7 @@ async function loadConversations() {
         return;
       }
 
-      // 5) parsing réponse JSON
+      // parsing réponse JSON
       const data = await response.json();
 
       // extraction réponse assistant
@@ -391,7 +391,7 @@ async function loadConversations() {
         created: assistantRecord.created, //la date de création
       });
       await scrollToBottom();
-    } catch (error) {
+    } catch (err) {
       // erreur réseau (serveur down / offline / CORS / etc.)
       error = "Erreur réseau (impossible de contacter Mistral)";
     } finally {
@@ -442,9 +442,7 @@ async function loadConversations() {
             <button
               class="conversation-item-open"
               type="button"
-              onclick={() => {
-                activeConversationsId = conversation.id;
-                loadMessages(conversation.id);
+              onclick={() => {selectConversation(conversation.id)
               }}
               disabled={isLoading}
               ><span class="conversation-item-name">{conversation.title}</span
@@ -751,12 +749,6 @@ async function loadConversations() {
     display: flex;
     flex-direction: column;
   }
-  .message-date {
-    font-size: 0.75rem;
-    opacity: 0.7;
-    margin-top: 0.25rem;
-    padding: 0 0.5rem;
-  }
   .typing-indicator {
     font-size: 0.85rem;
     color: #6c757d;
@@ -777,12 +769,15 @@ async function loadConversations() {
     color: var(--color-balance-dark);
   }
   .message-date {
-    font-size: 0.75rem;
-    opacity: 1;
-    margin-top: 0.25rem;
-    padding: 0 0.25rem;
-    color: var(--color-balance-dark);
-  }
+  font-size: 0.75rem;
+  margin-top: 0.25rem;
+  padding: 0 0.25rem;
+  color: var(--color-balance-dark);
+  opacity: 0.9;
+}
+  .user-message .message-date {
+    text-align: right;
+}
   .user-message {
     text-align: right;
     color: var(--color-balance-dark);
