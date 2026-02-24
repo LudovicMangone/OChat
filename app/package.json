@@ -12,5 +12,10 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "svelte": "^5.28.1",
     "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "github-markdown-css": "^5.9.0",
+    "pocketbase": "^0.26.8",
+    "svelte-exmarkdown": "^5.0.2"
   }
 }

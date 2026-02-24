@@ -23,9 +23,9 @@
   let newConversationTitle = $state("");
 
   // ---- Scroll
-  let bottomRef; // référence DOM (bind:this)
+  let bottomRef = $state(null); // référence DOM (bind:this)
 
-  let userInputRef; // référence au DOM (userInput)
+  let userInputRef = $state(null); // référence au DOM (userInput)
 
   // -------------------------
   // Fonction pour le scroll
